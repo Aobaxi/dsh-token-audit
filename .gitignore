@@ -1,0 +1,15 @@
+# generated data
+session-cache.json
+summary.json
+labels.json
+*.log
+
+# python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# os
+.DS_Store
+Thumbs.db
