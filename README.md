@@ -2,6 +2,7 @@
 
 ![Language](https://img.shields.io/badge/Python-3776AB?logo=python&logoColor=white)
 ![License](https://img.shields.io/badge/license-MIT-green)
+![CI](https://github.com/Aobaxi/dsh-token-audit/actions/workflows/ci.yml/badge.svg)
 ![Status](https://img.shields.io/badge/status-active-brightgreen)
 
 扫一遍 DeepSeek Harness（DSH）的会话日志，算清楚 **token 花在哪了**：每个会话、每天、每小时。全量扫一次十几秒，之后按 `size + mtime` 增量，秒级出结果。
