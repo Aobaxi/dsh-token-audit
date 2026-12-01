@@ -1,5 +1,9 @@
 # DSH Token 账房
 
+![Language](https://img.shields.io/badge/Python-3776AB?logo=python&logoColor=white)
+![License](https://img.shields.io/badge/license-MIT-green)
+![Status](https://img.shields.io/badge/status-active-brightgreen)
+
 扫一遍 DeepSeek Harness（DSH）的会话日志，算清楚 **token 花在哪了**：每个会话、每天、每小时。全量扫一次十几秒，之后按 `size + mtime` 增量，秒级出结果。
 
 纯 Python 标准库 + 7-Zip，不联网、不上传任何东西。
