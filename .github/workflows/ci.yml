@@ -28,3 +28,5 @@ jobs:
                   print(f"{p}: {e}")
           sys.exit(1 if bad else 0)
           PY
+      - name: Offline report tests
+        run: python -m unittest -v

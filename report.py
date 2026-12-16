@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Windowed token report from session-cache.json (no decompression)."""
-import argparse, collections, datetime, json, os, shutil, subprocess
+import argparse, collections, datetime, json, math, os, shutil, subprocess
 
 HOME = os.environ.get('DSH_HOME') or os.path.join(os.path.expanduser('~'), '.dsh')
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -69,8 +69,13 @@ def main():
     ap.add_argument('--top', type=int, default=8)
     a = ap.parse_args()
 
+    if not math.isfinite(a.hours) or not 0 < a.hours <= 876000:
+        ap.error('--hours must be a positive finite interval of at most 100 years')
     now = datetime.datetime.now()
-    cache = json.load(open(CACHE, encoding='utf-8'))
+    if not os.path.exists(CACHE):
+        ap.error('Run python collect.py before generating a report')
+    with open(CACHE, encoding='utf-8') as f:
+        cache = json.load(f)
 
     if a.all:
         lo, hi = datetime.datetime(2000, 1, 1), now + datetime.timedelta(hours=1)
@@ -84,19 +89,28 @@ def main():
         lo = now - datetime.timedelta(hours=a.hours)
         label = 'last %gh' % a.hours
 
-    wanted_hours = set()
-    t = lo.replace(minute=0, second=0, microsecond=0)
-    while t < hi:
-        wanted_hours.add(t.strftime('%Y-%m-%dT%H'))
-        t += datetime.timedelta(hours=1)
-
+    start_hour = lo.replace(minute=0, second=0, microsecond=0)
+    hours = math.ceil((hi - start_hour).total_seconds() / 3600)
+    cost = 0.0
+    files = 0
     rows = {}
     paths = {}
     for path, e in cache.items():
         h = e.get('byhour') or {}
         if not h:
             continue
-        hit = sum(v for k, v in h.items() if k in wanted_hours) if not (a.day and len(wanted_hours) > 24) else 0
+        hit = 0
+        if not e.get('total'):
+            continue
+        for key, tokens in h.items():
+            try:
+                hour = datetime.datetime.strptime(key, '%Y-%m-%dT%H')
+            except ValueError:
+                continue
+            if not start_hour <= hour < hi:
+                continue
+            hit += tokens
+            cost += money(e['cache'], e['in'], e['out'], price_for(hour)) * tokens / e['total']
         if not hit:
             continue
         # approximate split: scale file-level totals by share of window
@@ -109,7 +123,8 @@ def main():
             'total': int(hit),
             'reqs': int(round(e['reqs'] * share)) if e['reqs'] else 0,
         }
-        rows[sid] = r
+        files += 1
+        rows.setdefault(sid, collections.Counter()).update(r)
         paths[sid] = path
 
     tot = collections.Counter()
@@ -133,26 +148,26 @@ def main():
                 fish_n += 1
                 fish_tok += int(j.get('in', 0)) + int(j.get('cache', 0)) + int(j.get('out', 0))
 
-    p = price_for(now)
-    cost = money(tot['hit'], tot['miss'], tot['out'], p)
     grand = tot['total'] + fish_tok
-    print('window=%s  hours=%d  price=%s (hit/miss/out per M)' % (label, len(wanted_hours), p))
+    print('window=%s  hours=%d  price=by usage hour' % (label, hours))
     print('--- top sessions')
     labels = {}
     if os.path.exists(LABELS):
         try:
-            labels = json.load(open(LABELS, encoding='utf-8'))
+            with open(LABELS, encoding='utf-8') as f:
+                labels = json.load(f)
         except Exception:
             labels = {}
     for sid, r in sorted(rows.items(), key=lambda kv: -kv[1]['total'])[:max(1, a.top)]:
         nm = label_for(sid, paths[sid], labels)
         print('  %-38s %10d (reqs=%-4d) %s' % (sid[:38], r['total'], r['reqs'], nm))
     try:
-        json.dump(labels, open(LABELS, 'w', encoding='utf-8'), ensure_ascii=False)
+        with open(LABELS, 'w', encoding='utf-8') as f:
+            json.dump(labels, f, ensure_ascii=False)
     except Exception:
         pass
     print('--- sessions: %d files  reqs=%d  hit=%d  miss=%d  out=%d  total=%d'
-          % (len(rows), tot['reqs'], tot['hit'], tot['miss'], tot['out'], tot['total']))
+          % (files, tot['reqs'], tot['hit'], tot['miss'], tot['out'], tot['total']))
     print('--- fishpond: %d rounds  %d tokens' % (fish_n, fish_tok))
     print('=== GRAND: %d (%.2f M)  est_cost=%.2f CNY  cache_hit=%.1f%%'
           % (grand, grand / 1e6, cost, 100.0 * tot['hit'] / tot['total'] if tot['total'] else 0))

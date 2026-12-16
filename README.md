@@ -1,20 +1,22 @@
 # dsh-token-audit
 
-看看 DeepSeek Harness 这钱花哪了。
+按小时汇总 DeepSeek Harness 的本地会话，在终端查看用量最高的会话和估算费用。
 
 ```bash
+python collect.py
 python report.py --hours 1
 ```
 
 ```
-window=last 1h  hours=2  price=(0.04, 2.0, 8.0) (hit/miss/out per M)
+window=last 1h  hours=2  price=by usage hour
 --- top sessions
-  session-9f3a                          1234567 (reqs=42  ) 修一下登录页的报错
---- sessions: 3 files  reqs=120  hit=900000  miss=120000  out=40000  total=1060000
-=== GRAND: 1060000 (1.06 M)  est_cost=0.42 CNY  cache_hit=84.9%
+  session-9f3a                          1060000 (reqs=120 ) 修一下登录页的报错
+--- sessions: 1 files  reqs=120  hit=900000  miss=120000  out=40000  total=1060000
+--- fishpond: 0 rounds  0 tokens
+=== GRAND: 1060000 (1.06 M)  est_cost=0.60 CNY  cache_hit=84.9%
 ```
 
-它读的是 DSH 的会话日志（`*.jsonl.zstd`），每条 assistant 消息带的 `usage` 都在里面。七个文件也好七十个也好，扫完告诉你哪个会话最贵、哪一小时最贵。
+`collect.py` 从 DSH 的 `*.jsonl.zstd` 会话日志提取用量，`report.py` 再按时间窗口读取缓存，按词元总量列出会话。
 
 只用 Python 标准库加 7-Zip，不联网，数据不出本机。
 
@@ -40,7 +42,7 @@ python collect.py && python report.py --hours 6
 
 `session-cache.json` 记每个会话的 reqs / in / cache / out / total，按天按小时分桶。
 
-`summary.json` 是总计，也是报告的数据源。
+`summary.json` 保存全量统计。分时报告读取的是 `session-cache.json`。
 
 `labels.json` 存会话 id 对应的人类标签——取首条用户消息，截到 26 字。看到「session-9f3a」和「修一下登录页的报错」的差别你就知道为什么了。
 
@@ -63,15 +65,15 @@ VALLEY = (0.02, 1.0, 4.0)
 PEAK   = (0.04, 2.0, 8.0)
 ```
 
-默认按 DeepSeek 的峰谷价填，换模型改这两行。`price_for()` 按「工作日 9 点到 24 点算峰价、其余算谷价」去取。
+这两组数值仅作示例。`price_for()` 按用量所属的本地时间取价，工作日 09:00 至 24:00 用峰价，其他时间用谷价。请按实际服务价格调整。
 
-## 不准的地方
+## 读报告时要注意
 
-会话日志是拿 7-Zip 的 `e -so` 流式解压的，Windows 上快。Linux/macOS 换成 `zstd -dc`，改 `SEVEN` 那行。
+- `--hours` 统计相交的整小时，不能精确到分钟。每个文件的输入、输出、命中和请求数按该时段占文件总用量的比例分摊。没有时间戳的记录不计入分时报告。
+- 同一会话下的多个日志文件一起计入排名。额外来源 fishpond 计入 GRAND 的词元总量，估算费用只计算主会话。`cache_hit` 表示缓存命中量占会话总词元的比例。
+- `labels.json` 可能含对话开头。报告和缓存请留在本地，服务商账单以实际扣费为准。
 
-`report.py --all` 会漏掉极少数没有时间戳的旧文件，大概 2%。
-
-花费是「价格表 × token 量」算出来的，不是账单——真实扣费以服务商后台为准。我拿它做过一次对账，差在几毛以内，但别拿它当发票。
+运行 `python -m unittest -v` 可用临时数据复测跨峰谷计价和多个文件归入同一会话。
 
 ## License
 
