@@ -74,6 +74,11 @@ def main():
     now = datetime.datetime.now()
     if not os.path.exists(CACHE):
         ap.error('Run python collect.py before generating a report')
+    summary = os.path.join(os.path.dirname(CACHE), 'summary.json')
+    if os.path.exists(summary):
+        with open(summary, encoding='utf-8') as f:
+            if json.load(f).get('files_failed'):
+                ap.error('Incomplete scan. Run python collect.py again before reporting.')
     with open(CACHE, encoding='utf-8') as f:
         cache = json.load(f)
 

@@ -24,31 +24,29 @@ for root in roots:
                     files.append((p, st.st_mtime))
 
 rows = {}
-tmp = tempfile.mkdtemp(prefix='hourly-')
 for p, _ in files:
     sid = os.path.basename(os.path.dirname(p))
-    subprocess.run([SEVEN, 'e', p, '-o' + tmp, '-y'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    j = os.path.join(tmp, 'session.v4.jsonl')
-    if not os.path.exists(j):
-        continue
-    with open(j, 'rb') as f:
-        for line in f:
-            if b'"usage":{' not in line:
-                continue
-            m = pat.search(line)
-            if not m:
-                continue
-            tm = tpat.search(line)
-            if not tm or int(tm.group(1)) < since:
-                continue
-            k = sid
-            r = rows.setdefault(k, {'in': 0, 'out': 0, 'cache': 0, 'cw': 0, 'total': 0, 'reqs': 0})
-            r['in'] += int(m.group(1)); r['out'] += int(m.group(2)); r['cache'] += int(m.group(3))
-            r['cw'] += int(m.group(4)); r['total'] += int(m.group(5)); r['reqs'] += 1
-    try:
-        os.remove(j)
-    except OSError:
-        pass
+    with tempfile.TemporaryDirectory(prefix='hourly-') as tmp:
+        result = subprocess.run([SEVEN, 'e', p, '-o' + tmp, '-y'], stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        j = os.path.join(tmp, 'session.v4.jsonl')
+        if result.returncode or not os.path.isfile(j):
+            print(f'Cannot extract {p} (7-Zip exit {result.returncode})', file=sys.stderr)
+            raise SystemExit(1)
+        with open(j, 'rb') as f:
+            for line in f:
+                if b'"usage":{' not in line:
+                    continue
+                m = pat.search(line)
+                if not m:
+                    continue
+                tm = tpat.search(line)
+                if not tm or int(tm.group(1)) < since:
+                    continue
+                k = sid
+                r = rows.setdefault(k, {'in': 0, 'out': 0, 'cache': 0, 'cw': 0, 'total': 0, 'reqs': 0})
+                r['in'] += int(m.group(1)); r['out'] += int(m.group(2)); r['cache'] += int(m.group(3))
+                r['cw'] += int(m.group(4)); r['total'] += int(m.group(5)); r['reqs'] += 1
 
 tot = {k: 0 for k in ('in', 'out', 'cache', 'cw', 'total', 'reqs')}
 print('=== last %d min, sessions ===' % MINUTES)

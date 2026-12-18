@@ -2,7 +2,7 @@
 
 Incremental: only re-reads session files whose size/mtime changed.
 """
-import os, re, json, shutil, subprocess, collections, datetime
+import os, re, json, shutil, subprocess, collections, datetime, sys
 
 HOME = os.environ.get('DSH_HOME') or os.path.join(os.path.expanduser('~'), '.dsh')
 EXEC = os.environ.get('DSH_EXEC_HOME') or (HOME.rstrip('\\/') + '-exec')
@@ -19,7 +19,8 @@ tpat = re.compile(rb'"time":(\d{13})')
 os.makedirs(BASE, exist_ok=True)
 cache = {}
 if os.path.exists(CACHE):
-    cache = json.load(open(CACHE, encoding='utf-8'))
+    with open(CACHE, encoding='utf-8') as f:
+        cache = json.load(f)
 
 files = []
 for h in HOMES:
@@ -28,18 +29,22 @@ for h in HOMES:
             if f.endswith('.jsonl.zstd'):
                 files.append(os.path.join(root, f))
 
-new = 0
-for p in files:
-    st = os.stat(p)
-    ent = cache.get(p)
-    if ent and ent['size'] == st.st_size and ent['mtime'] == int(st.st_mtime) and 'byhour' in ent:
-        continue
+
+def session_lines(p):
+    cmd = [SEVEN, 'e', p, '-so']
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)) as pr:
+        yield from pr.stdout
+    if pr.returncode:
+        raise subprocess.CalledProcessError(pr.returncode, cmd)
+
+
+def read_session(p, st):
     c = collections.Counter()
     pd = collections.Counter()
     ph = collections.Counter()
     reqs = 0
-    pr = subprocess.Popen([SEVEN, 'e', p, '-so'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    for line in pr.stdout:
+    for line in session_lines(p):
         if b'"usage":{' not in line:
             continue
         m = pat.search(line)
@@ -59,19 +64,34 @@ for p in files:
             pd[day] += v[4]
         if hour:
             ph[hour] += v[4]
-    pr.stdout.close()
-    pr.wait()
-    cache[p] = {'size': st.st_size, 'mtime': int(st.st_mtime), 'reqs': reqs,
-                'in': c['in'], 'cache': c['cache'], 'out': c['out'], 'total': c['total'],
-                'byday': dict(pd), 'byhour': dict(ph)}
-    new += 1
+    return {'size': st.st_size, 'mtime': int(st.st_mtime), 'reqs': reqs, 'verified': True,
+            'in': c['in'], 'cache': c['cache'], 'out': c['out'], 'total': c['total'],
+            'byday': dict(pd), 'byhour': dict(ph)}
+
+
+new = failed = 0
+for p in files:
+    try:
+        st = os.stat(p)
+        ent = cache.get(p)
+        # Older entries were written without checking the extractor's exit status.
+        if (ent and ent.get('verified') and 'byhour' in ent
+                and ent['size'] == st.st_size and ent['mtime'] == int(st.st_mtime)):
+            continue
+        cache[p] = read_session(p, st)
+        new += 1
+    except (OSError, subprocess.CalledProcessError) as err:
+        cache.pop(p, None)
+        failed += 1
+        print(f'Cannot scan {p}: {err}', file=sys.stderr)
 
 alive = set(files)
 for p in list(cache):
     if p not in alive:
         del cache[p]
 
-json.dump(cache, open(CACHE, 'w', encoding='utf-8'), ensure_ascii=False)
+with open(CACHE, 'w', encoding='utf-8') as f:
+    json.dump(cache, f, ensure_ascii=False)
 
 tot = collections.Counter()
 byday = collections.defaultdict(int)
@@ -112,8 +132,14 @@ summary = {
     'spend_total': round(sum(spend.values()), 2),
     'today': {'sessions': byday.get(today, 0), 'fishpond': fish_day.get(today, 0)},
     'files_rescanned': new,
+    'files_failed': failed,
 }
-json.dump(summary, open(SUMMARY, 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+with open(SUMMARY, 'w', encoding='utf-8') as f:
+    json.dump(summary, f, ensure_ascii=False, indent=1)
+
+if failed:
+    print(f'Incomplete scan: {failed} file(s) failed. Run collect.py again to retry.', file=sys.stderr)
+    raise SystemExit(1)
 
 pct = 100.0 * tot['cache'] / tot['total'] if tot['total'] else 0
 print('rescanned=%d files=%d' % (new, len(cache)))
